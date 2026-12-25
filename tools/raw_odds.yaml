@@ -120,8 +120,8 @@ parameters:
     label:
       en_US: Price only
     human_description:
-      en_US: "Ask the most this call can cost, without making it. Asking costs no tokens."
-    llm_description: "true asks the most this exact call can cost and returns the price only, spending nothing"
+      en_US: "Ask what this call would cost, without making it. Asking costs no tokens. The call is bought in parts, so it can come to a few tokens more, or less when the reply is full sooner."
+    llm_description: "true asks what this exact call would cost and returns the price only, spending nothing. The call is bought in parts, so it can come to a few tokens more, or less when the reply is full sooner"
     form: llm
 extra:
   python:

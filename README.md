@@ -23,7 +23,7 @@ other people runs on Enterprise; a business can try the data on Free first.
 
 | Tool | What it reads | Tokens |
 |---|---|---|
-| Matched odds | One matched board (standard, 2up, dutching, each-way, extra place or best odds guaranteed) for the sports you name: UK and Irish bookmakers' back prices beside exchange lay prices, except on dutching, which has bookmakers alone | priced first |
+| Matched odds | One matched board (standard, 2up, dutching, each-way, extra place or best odds guaranteed) for the sports you name: UK and Irish bookmakers' back prices beside exchange lay prices, except on dutching, which has back prices alone, the exchanges' among them | priced first |
 | Raw odds | Each bookmaker's own prices, for the events of a sport or for the events you name by id, in the region you name, in play too when you ask | priced first |
 | Lookup | The sports and their competitions, the events of one sport with their ids, and the bookmaker, exchange and region keys | none |
 
@@ -63,8 +63,9 @@ Each odds tool asks the API what a call would cost before making it. Asking is f
 - **Token limit** is the most one call may cost, 500 until you change it. A call priced above it is not made and nothing
   is spent. It is kept beside the API key, not in the tools, so a model cannot change it. It limits each call, not the
   whole run.
-- **Price only** stops after asking and returns the price: `{"quote": {"cost": ..., "remaining": ...}}`. In **Raw odds**
-  that is the most the call can cost: a reply that is full sooner costs less.
+- **Price only** stops after asking and returns the price: `{"quote": {"cost": ..., "remaining": ...}}`. **Raw odds** then
+  buys a few events at a time and each part is rounded up, so the call can come to a few tokens more, but never above your
+  limit. A reply that is full sooner costs less.
 - In **Raw odds**, fewer bookmakers or markets lower the price, but one competition, one day or only what is in play costs as
   much as the whole sport. List those events with **Lookup**, which is free and marks the ones that have started, and put
   their ids in **Event ids**: you then pay for those events alone.

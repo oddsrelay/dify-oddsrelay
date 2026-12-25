@@ -5,7 +5,7 @@ identity:
     en_US: Matched odds
 description:
   human:
-    en_US: "UK and Irish bookmakers' back prices beside the exchanges' lay prices, event by event. The dutching board holds bookmakers' prices alone."
+    en_US: "UK and Irish bookmakers' back prices beside the exchanges' lay prices, event by event. The dutching board holds back prices alone, the exchanges' among them."
   llm: "Reads a matched board for the UK and Ireland: bookmaker back prices beside exchange lay prices or, on dutching, back prices that cover every outcome of an event. For any other region use raw_odds. A call spends tokens. It is priced first, and not made above the limit the user set. Get keys from lookup, which costs nothing."
 parameters:
   - name: board
