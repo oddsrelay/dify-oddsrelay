@@ -47,7 +47,11 @@ def place(p: dict[str, Any], pattern: str) -> tuple[str, ...] | None:
         return None
     if found := re.fullmatch(pattern, cursor):
         return found.groups()
-    raise OddsRelayError(
+    raise lost_place()
+
+
+def lost_place() -> OddsRelayError:
+    return OddsRelayError(
         "cursor not recognised: pass next_cursor exactly as the last reply gave it, or leave it out to start at the "
         "beginning. Nothing was asked and nothing spent."
     )

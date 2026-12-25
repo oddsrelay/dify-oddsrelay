@@ -176,8 +176,8 @@ class PluginTest(unittest.TestCase):
         self.run_tool(MatchedOddsTool, board="each-way", **named, **times)
         self.assertEqual(api.asked[-1][:2], ("/v2/odds/each-way", {"region": "uk", **named, **sent}))
         named = {"sports": "soccer", "bookmakers": "bet365,smarkets", "markets": "h2h,h2h_lay"}
-        self.run_tool(RawOddsTool, region="US, global", in_play="only", limit=2, cursor="|abc", **named, **times)
-        asked = {"region": "us,global", "inPlay": "only", "limit": "2", "cursor": "abc", **named, **sent}
+        self.run_tool(RawOddsTool, region="US, global", in_play="only", limit=1, cursor="0:|abc", **named, **times)
+        asked = {"region": "us,global", "inPlay": "only", "limit": "1", "cursor": "abc", **named, **sent}
         self.assertEqual(api.asked[-1][:2], ("/v2/odds/raw", asked))
         # By id: no sport and no time, which would raise the price, and an event that has started is wanted too.
         self.run_tool(RawOddsTool, event_ids="or_evt_1", in_play="exclude", **named, **times)
@@ -203,7 +203,7 @@ class PluginTest(unittest.TestCase):
             (LookupTool, {"what": "leagues"}, "^what is one of sports, events, bookmakers and regions, not leagues"),
             # A place a model made up or copied badly would hide events, so it is refused.
             (RawOddsTool, {**RAW, "cursor": "null"}, "^cursor not recognised"),
-            (RawOddsTool, {**RAW, "cursor": "or_evt_1,or_|abc"}, "^cursor not recognised"),
+            (RawOddsTool, {**RAW, "cursor": "3:or_evt_1,or_evt_3|abc"}, "^cursor not recognised"),
             (MatchedOddsTool, {"board": "bog", "sports": "soccer", "cursor": "None"}, "^cursor not recognised"),
             (LookupTool, {"what": "events", "sport": "tennis", "cursor": "None"}, "^cursor not recognised"),
         ):
@@ -222,14 +222,20 @@ class PluginTest(unittest.TestCase):
                 seen = self.walk(RawOddsTool, "events", "id", limit=limit, **RAW)
                 self.assertEqual(sorted(seen), sorted(e["id"] for e in events), (size, limit))
                 self.assertLessEqual(api.spent, count + extra, (size, limit))
+            # One long event among short ones: what it pushes out of a reply is bought again, and no more than that.
+            mixed = [raw_event(n, size=22_000 if n % 9 == 4 else 0) for n in range(90)]
+            api.replies, api.spent = board(mixed), 0
+            self.assertEqual(len(set(self.walk(RawOddsTool, "events", "id", limit=100, event_ids=",".join(e["id"] for e in mixed), markets="h2h"))), 90)
+            self.assertLessEqual(api.spent, 90 * 2)
+            api.replies = board(events)
             ids = ",".join(e["id"] for e in events)
             self.assertEqual(sorted(self.walk(RawOddsTool, "events", "id", limit=100, event_ids=ids, markets="h2h")), sorted(ids.split(",")))
 
     def test_raw_odds_stays_under_the_limit_page_by_page(self):
         api = self.use(Api(cost=None, replies=board([raw_event(n) for n in range(10)])))
         out = self.run_tool(RawOddsTool, token_limit="10", **RAW)  # priced at 10: no token to spare for rounding up
-        self.assertEqual((len(out["events"]), out["next_cursor"], api.spent), (3, "|3", 3))
-        out = self.run_tool(RawOddsTool, token_limit="11", **RAW)
+        self.assertEqual((len(out["events"]), out["next_cursor"], api.spent), (1, "0:|1", 1))
+        out = self.run_tool(RawOddsTool, token_limit="13", **RAW)  # 1, 2, 4 and 3 events
         self.assertEqual((len(out["events"]), "next_cursor" in out), (10, False))
 
     def test_an_event_that_is_gone_is_named_and_a_merged_one_is_shown(self):
@@ -244,7 +250,7 @@ class PluginTest(unittest.TestCase):
         api = self.use(Api(replies=board([])))
         out = self.run_tool(RawOddsTool, event_ids=",".join(ids), markets="h2h", limit=100)
         self.assertEqual(max(len(q["eventIds"].split(",")) for _, q, _ in api.asked), 50)  # as many as the API takes
-        self.assertEqual(out["next_cursor"], f"{','.join(ids[50:])}|")
+        self.assertEqual(out["next_cursor"], f"20:{','.join(ids[50:])}|")
 
     def test_nothing_found_says_why(self):
         self.use(Api(replies={path: (200, {"meta": META, "data": []}) for path in ("/v2/odds/raw", "/v2/odds/standard", "/v2/events")}))

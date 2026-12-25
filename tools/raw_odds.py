@@ -11,6 +11,7 @@ from tools.shared import (
     NOTHING,
     REPLY_BUDGET,
     fit,
+    lost_place,
     need,
     place,
     price,
@@ -23,8 +24,7 @@ from tools.shared import (
     until,
 )
 
-FIRST = 3  # events read before the tool knows how long this board's events are
-PLACE = r"((?:or_evt_\w+(?:,or_evt_\w+)*)?)\|([\w=-]*)"  # next_cursor: "<ids of events not shown yet>|<the API's cursor>"
+PLACE = r"(\d+):([\w,]*)\|([\w=-]*)"  # next_cursor: "<how many ids>:<ids of events not shown yet>|<the API's cursor>"
 
 
 class RawOddsTool(Tool):
@@ -35,8 +35,10 @@ class RawOddsTool(Tool):
         limit, markets, named = rows_wanted(p, 10), need(p, "markets", "h2h"), split(p.get("event_ids"))
         if not named:
             need(p, "sports", "soccer, or fill in event_ids")
-        ids, cursor = place(p, PLACE) or (",".join(named or []), "")
+        count, ids, cursor = place(p, PLACE) or (len(named or []), ",".join(named or []), "")
         waiting = split(ids) or []
+        if len(waiting) != int(count):  # an id lost in the copying would be an event nobody hears of
+            raise lost_place()
         playing = p.get("in_play") or None
         same = {"region": split(str(p.get("region") or "").lower()), "bookmakers": split(p.get("bookmakers")), "markets": markets}
 
@@ -66,7 +68,7 @@ class RawOddsTool(Tool):
             return {"quote": asked}
         spare = token_limit(self.runtime.credentials) - asked["cost"]
         by_id, shown, room, spent, read_so_far, gone, held = bool(waiting), [], REPLY_BUDGET, 0, 0, [], set()
-        n = FIRST
+        n = 1
         while True:
             n = min(n, most - read_so_far)
             res = page(n)
@@ -86,8 +88,9 @@ class RawOddsTool(Tool):
             shown += rows[:kept]
             room -= sum(map(size, rows[:kept]))
             waiting = [event["id"] for event in rows[kept:]] + waiting
-            # Next, as many as are likely to fit in the room left, going by those shown so far.
-            n = room * len(shown) // (REPLY_BUDGET - room) if shown else 2 * n
+            # Next, as many as are likely to fit in the room left, and never more than twice the last lot: one match can be
+            # thirty times as long as the next.
+            n = min(2 * n, room * len(shown) // (REPLY_BUDGET - room)) if shown else 2 * n
             if kept < len(rows) or n < 1 or spare < 1 or read_so_far >= most or not (waiting if by_id else cursor):
                 break
             spare -= 1
@@ -96,7 +99,7 @@ class RawOddsTool(Tool):
         if not by_id:
             out["total"] = meta.get("total")
         if waiting or cursor:
-            out["next_cursor"] = f"{','.join(waiting)}|{cursor}"
+            out["next_cursor"] = f"{len(waiting)}:{','.join(waiting)}|{cursor}"
         notes = []
         if gone:
             notes.append(f"Not on the board now, or without these markets and bookmakers: {', '.join(gone)}.")
