@@ -1,0 +1,16 @@
+# Only what the plugin needs at run time goes into the .difypkg.
+.git/
+.github/
+.gitignore
+.difyignore
+.venv/
+venv/
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.DS_Store
+*.difypkg
+tests/
+CHANGELOG.md
+LICENSE

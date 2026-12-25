@@ -1,0 +1,128 @@
+identity:
+  name: matched_odds
+  author: oddsrelay
+  label:
+    en_US: Matched odds
+description:
+  human:
+    en_US: "UK and Irish bookmakers' back prices beside the exchanges' lay prices, event by event. The dutching board holds bookmakers' prices alone."
+  llm: "Reads a matched board for the UK and Ireland: bookmaker back prices beside exchange lay prices or, on dutching, back prices that cover every outcome of an event. For any other region use raw_odds. A call spends tokens. It is priced first, and not made above the limit set for this tool. Get keys from lookup, which costs nothing."
+parameters:
+  - name: board
+    type: select
+    required: true
+    default: standard
+    options:
+      - value: "standard"
+        label:
+          en_US: "Standard"
+      - value: "2up"
+        label:
+          en_US: "2up"
+      - value: "dutching"
+        label:
+          en_US: "Dutching"
+      - value: "each-way"
+        label:
+          en_US: "Each-way"
+      - value: "extra-place"
+        label:
+          en_US: "Extra place"
+      - value: "bog"
+        label:
+          en_US: "Best odds guaranteed"
+    label:
+      en_US: Board
+    human_description:
+      en_US: "Which matched board to read."
+    llm_description: "standard, unless the user asks for another board"
+    form: llm
+  - name: sports
+    type: string
+    required: true
+    label:
+      en_US: Sports
+    human_description:
+      en_US: "One or more sport or competition keys, separated by commas, such as soccer or horse_racing. The Lookup tool lists them."
+    llm_description: "Sport or competition keys from lookup, separated by commas, such as soccer (football) or horse_racing"
+    form: llm
+  - name: bookmakers
+    type: string
+    required: false
+    label:
+      en_US: Bookmakers
+    human_description:
+      en_US: "Only these bookmakers, separated by commas, such as paddy_power,william_hill. Left empty, every one on the board; naming a few lowers the price of the standard and dutching boards."
+    llm_description: "Bookmaker keys from lookup, separated by commas. Name the ones needed: every bookmaker on a board costs far more"
+    form: llm
+  - name: exchanges
+    type: string
+    required: false
+    label:
+      en_US: Exchanges
+    human_description:
+      en_US: "Only these exchanges, separated by commas, such as betfair_exchange,smarkets. Left empty, every one on the board."
+    llm_description: "Exchange keys from lookup, separated by commas"
+    form: llm
+  - name: markets
+    type: string
+    required: false
+    label:
+      en_US: Markets
+    human_description:
+      en_US: "Only these markets, separated by commas, such as h2h (the match result). Left empty, every one on the board. Lookup lists the keys of the sport you name."
+    llm_description: "Market keys, separated by commas, such as h2h (the match result). Others change with the sport: football totals, basketball over_under_points, horse racing win. lookup with the sport named lists them as matched_markets"
+    form: llm
+  - name: commence_from
+    type: string
+    required: false
+    label:
+      en_US: Starts from
+    human_description:
+      en_US: "Only events that start at or after this time, such as 2027-01-02T12:00:00Z."
+    llm_description: "Earliest start time, ISO 8601"
+    form: llm
+  - name: commence_to
+    type: string
+    required: false
+    label:
+      en_US: Starts by
+    human_description:
+      en_US: "Only events that start at or before this time, such as 2027-01-02T18:00:00Z."
+    llm_description: "Latest start time, ISO 8601"
+    form: llm
+  - name: limit
+    type: number
+    required: false
+    default: 10
+    min: 1
+    max: 100
+    label:
+      en_US: Most events
+    human_description:
+      en_US: "The most events to return, up to 100. more counts the rest."
+    llm_description: "The most events to return, up to 100. more counts the rest."
+    form: llm
+  - name: quote
+    type: boolean
+    required: false
+    default: false
+    label:
+      en_US: Price only
+    human_description:
+      en_US: "Ask what this call would cost, without making it. Asking costs no tokens."
+    llm_description: "true asks what this exact call would cost and returns the price only, spending nothing"
+    form: llm
+  - name: max_tokens
+    type: number
+    required: false
+    default: 500
+    min: 0
+    label:
+      en_US: Token limit
+    human_description:
+      en_US: "A call priced above this many tokens is not made. The model cannot change it."
+    form: form
+extra:
+  python:
+    source: tools/matched_odds.py

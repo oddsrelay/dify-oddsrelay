@@ -1,0 +1,129 @@
+identity:
+  name: raw_odds
+  author: oddsrelay
+  label:
+    en_US: Raw odds
+description:
+  human:
+    en_US: "Each bookmaker's own prices for the events of a sport, in any region your key reads."
+  llm: "Reads each bookmaker's own prices for the events of a sport, in the UK and Ireland (with exchange prices) or 20 more regions. A call spends tokens. It is priced first, and not made above the limit set for this tool. Name bookmakers to keep the price and the reply small. Get keys from lookup, which costs nothing."
+parameters:
+  - name: sports
+    type: string
+    required: true
+    label:
+      en_US: Sports
+    human_description:
+      en_US: "One or more sport or competition keys, separated by commas, such as soccer or basketball_nba. The Lookup tool lists them for each region."
+    llm_description: "Sport or competition keys from lookup, separated by commas, such as soccer (football) or basketball_nba"
+    form: llm
+  - name: region
+    type: string
+    required: false
+    label:
+      en_US: Region
+    human_description:
+      en_US: "One region code, such as uk or us, or several international ones read as one board, such as us,global. uk is always asked alone. Left empty, the API reads uk, or names the code to send when your account starts in another region. Lookup lists the codes."
+    llm_description: "One region code, such as uk or us, or several international ones read as one board, such as us,global. uk is always asked alone. Left empty, the API reads uk, or names the code to send when your account starts in another region. Lookup lists the codes."
+    form: llm
+  - name: bookmakers
+    type: string
+    required: false
+    label:
+      en_US: Bookmakers
+    human_description:
+      en_US: "Only these bookmakers or exchanges, separated by commas. Left empty, every one in the region."
+    llm_description: "Bookmaker or exchange keys from lookup for the region, separated by commas"
+    form: llm
+  - name: markets
+    type: string
+    required: true
+    default: h2h
+    label:
+      en_US: Markets
+    human_description:
+      en_US: "Which markets, separated by commas, such as h2h (the match result), handicap or over_under, or outright_winner for racing and golf. An exchange's lay prices for h2h are under h2h_lay; under outright_winner they sit beside its back prices."
+    llm_description: "Market keys, separated by commas, such as h2h (the match result or money line), handicap or over_under, or outright_winner for racing and golf. An exchange's lay prices for h2h are under h2h_lay; under outright_winner they sit beside its back prices"
+    form: llm
+  - name: in_play
+    type: select
+    required: false
+    default: exclude
+    options:
+      - value: "exclude"
+        label:
+          en_US: "Leave out"
+      - value: "include"
+        label:
+          en_US: "Include"
+      - value: "only"
+        label:
+          en_US: "Only in play"
+    label:
+      en_US: In play
+    human_description:
+      en_US: "Leave out events in play (the usual), include them, or read them alone."
+    llm_description: "exclude: events that have not started. include: events in play too. only: events in play alone."
+    form: llm
+  - name: commence_from
+    type: string
+    required: false
+    label:
+      en_US: Starts from
+    human_description:
+      en_US: "Only events that start at or after this time, such as 2027-01-02T12:00:00Z."
+    llm_description: "Earliest start time, ISO 8601"
+    form: llm
+  - name: commence_to
+    type: string
+    required: false
+    label:
+      en_US: Starts by
+    human_description:
+      en_US: "Only events that start at or before this time, such as 2027-01-02T18:00:00Z."
+    llm_description: "Latest start time, ISO 8601"
+    form: llm
+  - name: limit
+    type: number
+    required: false
+    default: 10
+    min: 1
+    max: 100
+    label:
+      en_US: Most events
+    human_description:
+      en_US: "The most events to return, up to 100. total counts every match."
+    llm_description: "The most events to return, up to 100. total counts every match."
+    form: llm
+  - name: cursor
+    type: string
+    required: false
+    label:
+      en_US: Next page
+    human_description:
+      en_US: "next_cursor from the previous reply, with every other field the same. Each page is a priced call. Go on without a long pause: the place in the list is kept for five minutes."
+    llm_description: "next_cursor from the previous reply, with the same other arguments. Each page is a priced call. Go on without a long pause: the place in the list is kept for five minutes"
+    form: llm
+  - name: quote
+    type: boolean
+    required: false
+    default: false
+    label:
+      en_US: Price only
+    human_description:
+      en_US: "Ask what this call would cost, without making it. Asking costs no tokens."
+    llm_description: "true asks what this exact call would cost and returns the price only, spending nothing"
+    form: llm
+  - name: max_tokens
+    type: number
+    required: false
+    default: 500
+    min: 0
+    label:
+      en_US: Token limit
+    human_description:
+      en_US: "A call priced above this many tokens is not made. The model cannot change it."
+    form: form
+extra:
+  python:
+    source: tools/raw_odds.py

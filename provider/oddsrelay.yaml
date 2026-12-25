@@ -1,0 +1,30 @@
+identity:
+  author: oddsrelay
+  name: oddsrelay
+  label:
+    en_US: OddsRelay
+  description:
+    en_US: "UK and Irish bookmaker odds matched to exchange lay prices, and raw odds in 20 more regions."
+  icon: icon.svg
+  tags:
+    - entertainment
+    - search
+credentials_for_provider:
+  api_key:
+    type: secret-input
+    required: true
+    label:
+      en_US: OddsRelay API key
+    placeholder:
+      en_US: Paste your OddsRelay API key
+    help:
+      en_US: "Sign up at app.oddsrelay.io/signup and copy the key from your dashboard. Checking the key costs no tokens."
+    url: https://app.oddsrelay.io/signup
+tools:
+  - tools/matched_odds.yaml
+  - tools/raw_odds.yaml
+  - tools/event_odds.yaml
+  - tools/lookup.yaml
+extra:
+  python:
+    source: provider/oddsrelay.py

@@ -1,0 +1,102 @@
+identity:
+  name: event_odds
+  author: oddsrelay
+  label:
+    en_US: One event
+description:
+  human:
+    en_US: "One event's prices in the markets you name, by its id."
+  llm: "Reads one event's prices at each bookmaker and exchange carrying it, narrowed to the bookmakers and markets named. A call spends tokens. It is priced first, as the whole event, and not made above the limit set for this tool. Get the id from lookup (what: events), which costs nothing, or from another odds reply."
+parameters:
+  - name: event_id
+    type: string
+    required: true
+    label:
+      en_US: Event id
+    human_description:
+      en_US: "The event's id, such as or_evt_da71d5873e85, from Lookup or another odds reply."
+    llm_description: "The event's id, such as or_evt_da71d5873e85, from Lookup or another odds reply."
+    form: llm
+  - name: region
+    type: string
+    required: false
+    label:
+      en_US: Region
+    human_description:
+      en_US: "The region code the event id came from, such as uk or us. Left empty, the API reads uk, or names the code to send when your account starts in another region."
+    llm_description: "The region code the event id came from, such as uk or us. Left empty, the API reads uk, or names the code to send when your account starts in another region."
+    form: llm
+  - name: bookmakers
+    type: string
+    required: false
+    label:
+      en_US: Bookmakers
+    human_description:
+      en_US: "Only these bookmakers or exchanges, separated by commas. This shortens the reply; the price stays the whole event's."
+    llm_description: "Bookmaker or exchange keys, separated by commas. Shortens the reply, not the price"
+    form: llm
+  - name: markets
+    type: string
+    required: true
+    default: h2h
+    label:
+      en_US: Markets
+    human_description:
+      en_US: "Which markets, separated by commas, such as h2h (the match result), or outright_winner for racing and golf. An exchange's lay prices for h2h are under h2h_lay; under outright_winner they sit beside its back prices. The price stays the whole event's."
+    llm_description: "Market keys, separated by commas, such as h2h, or outright_winner for racing and golf. An exchange's lay prices for h2h are under h2h_lay; under outright_winner they sit beside its back prices. A key the event lacks brings back the list of those it has"
+    form: llm
+  - name: in_play
+    type: select
+    required: false
+    default: exclude
+    options:
+      - value: "exclude"
+        label:
+          en_US: "Leave out"
+      - value: "include"
+        label:
+          en_US: "Include"
+      - value: "only"
+        label:
+          en_US: "Only in play"
+    label:
+      en_US: In play
+    human_description:
+      en_US: "Leave out events in play (the usual), include them, or read them alone."
+    llm_description: "exclude: events that have not started. include: events in play too. only: events in play alone."
+    form: llm
+  - name: limit
+    type: number
+    required: false
+    default: 10
+    min: 1
+    max: 100
+    label:
+      en_US: Most bookmakers
+    human_description:
+      en_US: "The most bookmakers to return, up to 100. more counts the rest."
+    llm_description: "The most bookmakers to return, up to 100. more counts the rest."
+    form: llm
+  - name: quote
+    type: boolean
+    required: false
+    default: false
+    label:
+      en_US: Price only
+    human_description:
+      en_US: "Ask what this call would cost, without making it. Asking costs no tokens."
+    llm_description: "true asks what this exact call would cost and returns the price only, spending nothing"
+    form: llm
+  - name: max_tokens
+    type: number
+    required: false
+    default: 500
+    min: 0
+    label:
+      en_US: Token limit
+    human_description:
+      en_US: "A call priced above this many tokens is not made. The model cannot change it."
+    form: form
+extra:
+  python:
+    source: tools/event_odds.py

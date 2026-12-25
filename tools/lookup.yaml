@@ -1,0 +1,75 @@
+identity:
+  name: lookup
+  author: oddsrelay
+  label:
+    en_US: Lookup
+description:
+  human:
+    en_US: "The sports, events, bookmakers and regions you can ask for. Costs no tokens."
+  llm: "Lists the sports, one sport's competitions, its events with their ids, or the bookmaker, exchange and region keys that the odds tools take. Costs no tokens."
+parameters:
+  - name: what
+    type: select
+    required: true
+    default: sports
+    options:
+      - value: "sports"
+        label:
+          en_US: "Sports"
+      - value: "events"
+        label:
+          en_US: "Events"
+      - value: "bookmakers"
+        label:
+          en_US: "Bookmakers and exchanges"
+      - value: "regions"
+        label:
+          en_US: "Regions"
+    label:
+      en_US: List
+    human_description:
+      en_US: "What to list."
+    llm_description: "sports: the sports, or with sport filled in, its competitions. events: one sport's events with their ids. bookmakers: bookmaker and exchange keys. regions: region codes."
+    form: llm
+  - name: sport
+    type: string
+    required: false
+    label:
+      en_US: Sport
+    human_description:
+      en_US: "For sports, words to search for, such as soccer england; a name marked shared is used by several competitions. For events, one key, such as tennis or basketball_nba."
+    llm_description: "With sports: words to search the competitions for, such as soccer england (shared: true marks a name several competitions use, so take another); matched_markets are the market keys matched_odds has for them. With events, required: one key from sports"
+    form: llm
+  - name: region
+    type: string
+    required: false
+    label:
+      en_US: Region
+    human_description:
+      en_US: "One region code, such as uk or us. Left empty, uk."
+    llm_description: "One region code, such as uk or us. Left empty, uk."
+    form: llm
+  - name: limit
+    type: number
+    required: false
+    default: 50
+    min: 1
+    max: 100
+    label:
+      en_US: Most rows
+    human_description:
+      en_US: "The most competitions or events to return, up to 100."
+    llm_description: "The most competitions or events to return, up to 100."
+    form: llm
+  - name: cursor
+    type: string
+    required: false
+    label:
+      en_US: Next page
+    human_description:
+      en_US: "For events: next_cursor from the previous reply, with every other field the same."
+    llm_description: "For events: next_cursor from the previous reply, with the same other arguments, within five minutes"
+    form: llm
+extra:
+  python:
+    source: tools/lookup.py
