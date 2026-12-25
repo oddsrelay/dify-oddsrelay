@@ -1,0 +1,36 @@
+name: inside dify
+
+on: workflow_dispatch  # by hand, before a release
+
+permissions:
+  contents: read
+
+jobs:
+  inside-dify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt playwright==1.66.1
+      - name: Start the newest Dify Community Edition, as its guide says
+        run: |
+          tag=$(basename "$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/langgenius/dify/releases/latest)")
+          echo "Dify $tag"
+          git clone --quiet --depth 1 --branch "$tag" https://github.com/langgenius/dify "$RUNNER_TEMP/dify"
+          cd "$RUNNER_TEMP/dify/docker"
+          sed "s/^DIFY_AGENT_LOCAL_SANDBOX_AUTH_TOKEN=$/&$(openssl rand -hex 32)/" .env.example > .env
+          docker compose up --detach --quiet-pull
+      - run: python -m tests.inside_dify  # replies are stubbed: no API key is needed
+      - if: failure()
+        run: docker compose ps && docker compose logs --tail 60 api plugin_daemon
+        working-directory: ${{ runner.temp }}/dify/docker
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: screenshots
+          path: screenshots

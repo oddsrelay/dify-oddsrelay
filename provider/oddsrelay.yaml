@@ -18,7 +18,7 @@ credentials_for_provider:
     placeholder:
       en_US: Paste your OddsRelay API key
     help:
-      en_US: "Sign up at app.oddsrelay.io/signup and copy the key from your dashboard. Checking the key costs no tokens."
+      en_US: "Sign up at app.oddsrelay.io/signup, then copy your key from the dashboard. Checking it costs no tokens."
     url: https://app.oddsrelay.io/signup
   token_limit:
     type: text-input
@@ -29,7 +29,8 @@ credentials_for_provider:
     placeholder:
       en_US: "500"
     help:
-      en_US: "The most tokens one call may cost. A call priced above it is not made. It is kept here, not in the tools, so a model cannot change it."
+      en_US: "The most tokens one call may cost. A call priced above it is not made."
+    url: https://oddsrelay.io/pricing  # Dify shows a help text only when it has a link
 tools:
   - tools/matched_odds.yaml
   - tools/raw_odds.yaml
