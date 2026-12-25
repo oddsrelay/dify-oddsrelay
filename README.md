@@ -5,7 +5,7 @@
 **Type:** tool
 
 UK and Irish bookmaker odds matched to exchange lay prices, and raw odds in 20 more regions. The plugin gives a Dify
-agent, chatflow or workflow four tools that only read. It is made by the OddsRelay team, who run the API it reads.
+agent, chatflow or workflow three tools that only read. It is made by the OddsRelay team, who run the API it reads.
 
 ## Setup
 
@@ -13,7 +13,7 @@ agent, chatflow or workflow four tools that only read. It is made by the OddsRel
    Free gives you 50,000 tokens for 14 days from sign-up, with no card, then no tokens until you choose a plan, on the
    same key.
 2. In Dify, install the plugin, open **Tools**, choose **OddsRelay** and paste the key. Dify checks it with one call
-   that costs no tokens.
+   that costs no tokens. **Token limit**, under the key, is the most one call may cost.
 3. Add one of the tools below to an agent, or as a node in a chatflow or workflow.
 
 Paid plans are for personal use. Any business, even one using the data only in-house, and any product that serves
@@ -24,8 +24,7 @@ other people runs on Enterprise; a business can try the data on Free first.
 | Tool | What it reads | Tokens |
 |---|---|---|
 | Matched odds | One matched board (standard, 2up, dutching, each-way, extra place or best odds guaranteed) for the sports you name: UK and Irish bookmakers' back prices beside exchange lay prices, except on dutching, which has bookmakers alone | priced first |
-| Raw odds | Each bookmaker's own prices for the events of a sport, in the region you name, in play too when you ask | priced first |
-| One event | One event's prices in the markets you name, by its id | priced first |
+| Raw odds | Each bookmaker's own prices, for the events of a sport or for the events you name by id, in the region you name, in play too when you ask | priced first |
 | Lookup | The sports and their competitions, the events of one sport with their ids, and the bookmaker, exchange and region keys | none |
 
 ## Usage
@@ -40,13 +39,16 @@ Start with **Lookup**, which costs nothing: it lists the sports, and with a few 
 | Bookmakers | `paddy_power,william_hill` |
 | Markets | `h2h` (the match result) |
 
-For prices abroad, use **Raw odds** with a region, such as `us` with the sport `basketball_nba` and the market `h2h`.
-**Lookup** lists the region codes. The matched boards and the exchanges are for the UK and Ireland (`uk`) only.
+For one match, one competition or one day at every bookmaker, ask **Lookup** for the events (`soccer`, with a start and an
+end time), then put the ids you want in **Raw odds**, in **Event ids**, with the market `h2h`.
+
+For prices abroad, name a region in both, such as `us` with the sport `basketball_nba`. **Lookup** lists the region codes.
+The matched boards and the exchanges are for the UK and Ireland (`uk`) only.
 
 In **Lookup**, a name marked `shared` is used by several competitions: `soccer_premier_league` reads the matches of every
 league called Premier League, `soccer_english_premier_league` only England's.
 
-Market names differ too. **Raw odds** and **One event** take names such as `h2h`, `handicap`, `over_under` and `btts`, and
+Market names differ too. **Raw odds** takes names such as `h2h`, `handicap`, `over_under` and `btts`, and
 `outright_winner` for racing and golf. An exchange's lay prices for `h2h` are under `h2h_lay`; under `outright_winner`
 they sit beside its back prices. In **Matched odds** the names change with the sport: over and under is `totals` in
 football and `over_under_points` in basketball, and a horse race's winner is `win`. **Lookup** lists them as
@@ -58,28 +60,35 @@ In an agent, ask in plain words: "Compare the match prices at Paddy Power and Wi
 
 Each odds tool asks the API what a call would cost before making it. Asking is free.
 
-- **Price only** stops there and returns the price: `{"quote": {"cost": ..., "remaining": ...}}`.
-- **Token limit** is the most one call may cost, 500 until you change it. A call priced above it is not made and
-  nothing is spent. It is a setting of the tool, so the model cannot raise it. It limits each call, not the whole run.
-- Naming fewer bookmakers or markets usually lowers the price of raw odds and of the standard and dutching boards. One
-  event is priced whole, whatever you name.
+- **Token limit** is the most one call may cost, 500 until you change it. A call priced above it is not made and nothing
+  is spent. It is kept beside the API key, not in the tools, so a model cannot change it. It limits each call, not the
+  whole run.
+- **Price only** stops after asking and returns the price: `{"quote": {"cost": ..., "remaining": ...}}`. In **Raw odds**
+  that is the most the call can cost: a reply that is full sooner costs less.
+- In **Raw odds**, fewer bookmakers or markets lower the price, but one competition, one day or only what is in play costs as
+  much as the whole sport. List those events with **Lookup**, which is free and marks the ones that have started, and put
+  their ids in **Event ids**: you then pay for those events alone.
+- In **Matched odds**, fewer bookmakers or markets can lower the price of the standard and dutching boards. The other boards
+  cost the same whatever you name, and the start times and the number of events never change a board's price.
 
 Each reply says what the call cost and what is left.
 
 ## Replies
 
-Each tool returns JSON. A list stops at the number you set, or sooner to keep the reply short: name fewer markets and
-bookmakers to see more events at once.
+Each tool returns JSON. A reply stops at the number of rows you set, or sooner when it is full: name fewer markets and
+bookmakers to see more events at once. When there is more, it carries a `next_cursor`: put it in **Next page** exactly as it
+is, with the other fields unchanged.
 
-- **Raw odds** and the events in **Lookup** return `next_cursor` when there is more: put it in **Next page** with the
-  other fields unchanged, and go on without a long pause, as the place in the list is kept for five minutes. A page of raw
-  odds is priced like any other call. When a reply was cut short, the next ones buy only events you have not seen.
-- The other lists say in `more` how many rows were left out. An event too long for one reply says there how many of its
-  bookmakers were.
+- **Raw odds**: a next page is priced like any other call, and shows only events you have not seen.
+- **Matched odds**: a next page reads the board again, at its full price.
+- **Lookup**: the next page of events is free. A list of competitions has no next page: add a word to the search.
+
+Go on without a long pause: a place in a sport's list is kept for five minutes. An event too long for one reply says in
+`more` what was left out.
 
 A failed call fails the node, with the API's reason in the message. After an unknown bookmaker, sport or market, the
-message lists the ones the API accepts. When the events lack a market you named, a `note` in **Raw odds** and **One
-event** says so, and **One event** names the bookmakers that do not price it.
+message lists the ones the API accepts. A `note` in **Raw odds** names the markets that none of the events has, and the ids
+that are no longer on the board.
 
 ## Connection
 

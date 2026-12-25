@@ -12,15 +12,15 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+from dify_plugin.core.entities.plugin.setup import PluginConfiguration
 from dify_plugin.entities.tool import ToolProviderConfiguration
 from dify_plugin.errors.tool import ToolProviderCredentialValidationError
 
 from provider.oddsrelay import OddsRelayProvider
-from tools.event_odds import EventOddsTool
 from tools.lookup import LookupTool
 from tools.matched_odds import MatchedOddsTool
 from tools.raw_odds import RawOddsTool
-from tools.shared import DEFAULT_MAX_TOKENS
+from tools.shared import DEFAULT_TOKEN_LIMIT, REPLY_BUDGET
 
 ROOT = Path(__file__).parent.parent
 KEY = "test-key-123"  # not a real key
@@ -32,7 +32,7 @@ def raw_event(n, size=0, books=("paddy_power",)):
     return {
         "id": f"or_evt_{n}",
         "sport_key": "soccer_fa_cup",
-        "commence_time": f"2027-01-0{n + 1}T15:00:00Z",
+        "commence_time": f"2027-01-01T15:{n:02}:00Z",
         "home_team": "A" + "x" * size,
         "away_team": "B",
         "bookmakers": [{"key": key, "title": key.replace("_", " ").title(), "markets": markets} for key in books],
@@ -41,15 +41,13 @@ def raw_event(n, size=0, books=("paddy_power",)):
 
 def board_event(n, size=0):
     """An event as a matched board serves it."""
-    return {"event_id": f"or_evt_{n}", "home_team": "A" + "x" * size, "away_team": "B", "markets": []}
+    home = "A" + "x" * size
+    return {"event_id": f"or_evt_{n}", "commence_time": f"2027-01-01T15:{n:02}:00Z", "home_team": home, "away_team": "B", "markets": []}
 
 
-EVENT = raw_event(1, books=("paddy_power", "ladbrokes"))
-EVENT["bookmakers"][1]["markets"] = [{"key": "over_under", "outcomes": []}]
 CHOICES = {  # what the API takes
     ("matched_odds", "board"): ["standard", "2up", "dutching", "each-way", "extra-place", "bog"],
     ("raw_odds", "in_play"): ["exclude", "include", "only"],
-    ("event_odds", "in_play"): ["exclude", "include", "only"],
     ("lookup", "what"): ["sports", "events", "bookmakers", "regions"],
 }
 META = {"region": "uk", "processed_at": "now", "total": 3, "next_cursor": None}
@@ -70,7 +68,7 @@ class Api:
         status, body = reply(query) if callable(reply) else reply
         cost = self.cost if self.cost is not None else len(body["data"])  # None: one token an event
         if query.get("quote") == "true":
-            status, body = 200, {"cost": cost, "remaining": 988}
+            status, body = 200, {"cost": cost, "remaining": 988, "rate_card": "x"}
         else:
             self.spent += cost
         headers = Message()
@@ -83,6 +81,20 @@ class Api:
         return raw
 
 
+def board(events):
+    """The raw route over these events: by the ids named, or a page at a time."""
+
+    def serve(query):
+        if "eventIds" in query:
+            ids = query["eventIds"].split(",")
+            return 200, {"meta": META, "data": [e for e in events if {e["id"], *e.get("previous_ids", [])} & set(ids)]}
+        start, end = int(query.get("cursor", 0)), int(query.get("cursor", 0)) + int(query["limit"])
+        following = str(end) if end < len(events) else None
+        return 200, {"meta": {**META, "total": len(events), "next_cursor": following}, "data": events[start:end]}
+
+    return {"/v2/odds/raw": serve}
+
+
 RAW = {"sports": "tennis", "markets": "h2h"}
 
 
@@ -93,29 +105,41 @@ class PluginTest(unittest.TestCase):
         self.addCleanup(patch.stop)
         return api
 
-    def run_tool(self, tool, **parameters):
-        (message,) = tool.from_credentials({"api_key": KEY}).invoke(parameters)
+    def run_tool(self, tool, token_limit=None, **parameters):
+        credentials = {"api_key": KEY, **({} if token_limit is None else {"token_limit": token_limit})}
+        (message,) = tool.from_credentials(credentials).invoke(parameters)
         return message.message.json_object
 
+    def walk(self, tool, noun, key, **parameters):
+        """Every row, following next_cursor to the end."""
+        out, seen = self.run_tool(tool, **parameters), []
+        for _ in range(120):
+            self.assertLess(len(json.dumps(out[noun])), REPLY_BUDGET * 1.1)
+            seen += [row[key] for row in out[noun]]
+            if "next_cursor" not in out:
+                return seen
+            out = self.run_tool(tool, cursor=out["next_cursor"], **parameters)
+        self.fail("the pages never end")
+
     def test_forms_match_the_code(self):
+        PluginConfiguration(**yaml.safe_load((ROOT / "manifest.yaml").read_text()))
         provider = ToolProviderConfiguration(**yaml.safe_load((ROOT / "provider/oddsrelay.yaml").read_text()))
-        self.assertEqual([t.identity.name for t in provider.tools], ["matched_odds", "raw_odds", "event_odds", "lookup"])
+        self.assertEqual([t.identity.name for t in provider.tools], ["matched_odds", "raw_odds", "lookup"])
+        # The person sets the token limit, beside the key. Whatever a tool takes, a model may fill in.
+        self.assertEqual({c.name: c.default for c in provider.credentials_schema}, {"api_key": None, "token_limit": str(DEFAULT_TOKEN_LIMIT)})
         shared = (ROOT / "tools/shared.py").read_text()
         for form in provider.tools:
-            used = set(re.findall(r'(?:p\.get\(|p\[|need\(p, )"(\w+)"', (ROOT / form.extra.python.source).read_text() + shared))
-            priced = {"quote", "max_tokens"} if form.identity.name != "lookup" else set()
-            self.assertEqual({p.name for p in form.parameters} & {"quote", "max_tokens"}, priced)
+            code = (ROOT / form.extra.python.source).read_text() + shared
+            used = set(re.findall(r'(?:p\.get\(|p\[|need\(p, )"(\w+)"', code))
             self.assertLessEqual({p.name for p in form.parameters}, used, "on the form, but the code never reads it")
-            # The person sets the token limit. Whatever a model may fill in is on the model's side of the form.
-            hidden = {p.name: p.default for p in form.parameters if p.form.value == "form"}
-            self.assertEqual(hidden, {"max_tokens": DEFAULT_MAX_TOKENS} if priced else {})
+            self.assertEqual({p.form.value for p in form.parameters}, {"llm"})
         choices = {(t.identity.name, p.name): [o.value for o in p.options or []] for t in provider.tools for p in t.parameters}
         self.assertEqual({field: values for field, values in choices.items() if values}, CHOICES)
 
     def test_a_call_is_priced_first_then_made(self):
         api = self.use(Api())
         out = self.run_tool(MatchedOddsTool, board="standard", sports="soccer", bookmakers="Paddy Power, ladbrokes ,", limit=2)
-        self.assertEqual([e["event_id"] for e in out["events"]], ["or_evt_0", "or_evt_1"])
+        self.assertEqual(([e["event_id"] for e in out["events"]], out["board"]), (["or_evt_0", "or_evt_1"], "standard"))
         self.assertIn("1 more events not shown", out["more"])
         self.assertEqual(out["tokens"], {"cost": 12, "remaining": 976})
         (path, asked, headers), (_, made, _) = api.asked
@@ -124,107 +148,109 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(made, {"region": "uk", "sports": "soccer", "bookmakers": "Paddy Power,ladbrokes"})
         self.assertEqual((headers["Authorization"], headers["Accept-encoding"]), (f"Bearer {KEY}", "gzip"))
 
-    def test_quote_spends_nothing(self):
+    def test_price_only_spends_nothing(self):
         api = self.use(Api(cost=9000))
-        for tool, args in ((MatchedOddsTool, {"board": "bog", "sports": "horse_racing"}), (RawOddsTool, RAW), (EventOddsTool, {"event_id": "or_evt_1", "markets": "h2h"})):
+        for tool, args in ((MatchedOddsTool, {"board": "bog", "sports": "horse_racing"}), (RawOddsTool, RAW)):
             self.assertEqual(self.run_tool(tool, quote=True, **args), {"quote": {"cost": 9000, "remaining": 988}})
-        self.assertEqual([q.get("quote") for _, q, _ in api.asked], ["true"] * 3)
+        self.assertEqual([q.get("quote") for _, q, _ in api.asked], ["true"] * 2)
 
     def test_a_call_above_the_limit_is_not_made(self):
         api = self.use(Api(cost=501))
-        with self.assertRaisesRegex(ValueError, "priced at 501 tokens, above this tool's Token limit of 500"):
+        with self.assertRaisesRegex(ValueError, "priced at 501 tokens, above the Token limit of 500"):
             self.run_tool(RawOddsTool, **RAW)
+        with self.assertRaisesRegex(ValueError, "Token limit of 500"):  # a limit a model makes up is not read
+            self.run_tool(RawOddsTool, **RAW, max_tokens=9000, token_limit_override=9000)
         with self.assertRaisesRegex(ValueError, "Token limit of 0,"):  # 0 is a limit, not "none set"
-            self.run_tool(RawOddsTool, **RAW, max_tokens=0)
-        self.assertEqual([q.get("quote") for _, q, _ in api.asked], ["true"] * 2)
-        self.run_tool(RawOddsTool, **RAW, max_tokens=501)
-        self.assertEqual(len(api.asked), 4)
+            self.run_tool(RawOddsTool, token_limit="0", **RAW)
+        self.assertEqual([q.get("quote") for _, q, _ in api.asked], ["true"] * 3)
+        with self.assertRaisesRegex(ValueError, "Token limit is a whole number, such as 500"):
+            self.run_tool(RawOddsTool, token_limit="lots", **RAW)
+        self.run_tool(RawOddsTool, token_limit="501", **RAW)
+        self.assertEqual((len(api.asked), api.spent), (5, 501))
 
     def test_every_field_reaches_the_api(self):
-        api = self.use(Api(replies={"/v2/odds/event/or_evt_1": (200, EVENT)}))
-        times = {"commence_from": "2027-01-02T12:00:00Z", "commence_to": "2027-01-02T18:00:00Z"}
-        sent = {"commenceTimeFrom": "2027-01-02T12:00:00Z", "commenceTimeTo": "2027-01-02T18:00:00Z"}
+        api = self.use(Api())
+        times = {"commence_from": "2027-01-02T12:00:00Z", "commence_to": "2027-01-02"}
+        sent = {"commenceTimeFrom": "2027-01-02T12:00:00Z", "commenceTimeTo": "2027-01-02T23:59:59Z"}
         named = {"sports": "horse_racing", "bookmakers": "bet365", "exchanges": "smarkets", "markets": "h2h"}
         self.run_tool(MatchedOddsTool, board="each-way", **named, **times)
         self.assertEqual(api.asked[-1][:2], ("/v2/odds/each-way", {"region": "uk", **named, **sent}))
         named = {"sports": "soccer", "bookmakers": "bet365,smarkets", "markets": "h2h,h2h_lay"}
-        self.run_tool(RawOddsTool, region="US, global", in_play="only", limit=7, cursor="abc", **named, **times)
-        asked = {"region": "us,global", "inPlay": "only", "limit": "7", "cursor": "abc", **named, **sent}
+        self.run_tool(RawOddsTool, region="US, global", in_play="only", limit=2, cursor="|abc", **named, **times)
+        asked = {"region": "us,global", "inPlay": "only", "limit": "2", "cursor": "abc", **named, **sent}
         self.assertEqual(api.asked[-1][:2], ("/v2/odds/raw", asked))
-        self.run_tool(EventOddsTool, event_id="or_evt_1", region="US", in_play="include", markets="h2h")
-        self.assertEqual(api.asked[-1][:2], ("/v2/odds/event/or_evt_1", {"region": "us", "inPlay": "include"}))
-        for limit, asked in ((None, "10"), (500, "100"), (-5, "1")):
-            self.run_tool(RawOddsTool, **RAW, limit=limit)
-            self.assertEqual(api.asked[-1][1]["limit"], asked)
+        # By id: no sport and no time, which would raise the price, and an event that has started is wanted too.
+        self.run_tool(RawOddsTool, event_ids="or_evt_1", in_play="exclude", **named, **times)
+        asked = {"region": None, "inPlay": "include", "limit": "1", "eventIds": "or_evt_1", **named, "sports": None}
+        self.assertEqual(api.asked[-1][:2], ("/v2/odds/raw", {k: v for k, v in asked.items() if v}))
+        self.run_tool(LookupTool, what="events", sport="tennis", **times)
+        self.assertEqual(api.asked[-1][:2], ("/v2/events", {"sport": "tennis", **sent}))
+        for limit, quoted in ((None, "10"), (500, "100"), (-5, "1")):
+            self.run_tool(RawOddsTool, **RAW, limit=limit, quote=True)
+            self.assertEqual(api.asked[-1][1]["limit"], quoted)
 
-    def test_a_required_field_left_out_asks_nothing(self):
+    def test_a_field_that_makes_no_sense_asks_nothing(self):
         api = self.use(Api())
-        for tool, args, field in (
-            (MatchedOddsTool, {"board": "standard", "sports": " "}, "sports"),
-            (RawOddsTool, {"markets": "h2h"}, "sports"),
-            (RawOddsTool, {"sports": "soccer", "markets": ""}, "markets"),
-            (EventOddsTool, {"markets": "h2h"}, "event_id"),
-            (EventOddsTool, {"event_id": "or_evt_1"}, "markets"),
-            (LookupTool, {"what": "events"}, "sport"),
-            (LookupTool, {}, "what"),
-            (MatchedOddsTool, {"sports": "soccer"}, "board"),
+        for tool, args, says in (
+            (MatchedOddsTool, {"board": "standard", "sports": " "}, "^sports is empty"),
+            (MatchedOddsTool, {"sports": "soccer"}, "^board is empty"),
+            (MatchedOddsTool, {"board": "standard,2up", "sports": "soccer"}, "^board takes one board a call"),
+            (MatchedOddsTool, {"board": "bog", "sports": "soccer", "limit": "all"}, "^limit is a number from 1 to 100, not all"),
+            (RawOddsTool, {"markets": "h2h"}, "^sports is empty: .* or fill in event_ids"),
+            (RawOddsTool, {"sports": "soccer", "markets": ""}, "^markets is empty"),
+            (LookupTool, {"what": "events"}, "^sport is empty"),
+            (LookupTool, {}, "^what is empty"),
+            (LookupTool, {"what": "leagues"}, "^what is one of sports, events, bookmakers and regions, not leagues"),
+            # A place a model made up or copied badly would hide events, so it is refused.
+            (RawOddsTool, {**RAW, "cursor": "null"}, "^cursor not recognised"),
+            (RawOddsTool, {**RAW, "cursor": "or_evt_1,or_|abc"}, "^cursor not recognised"),
+            (MatchedOddsTool, {"board": "bog", "sports": "soccer", "cursor": "None"}, "^cursor not recognised"),
+            (LookupTool, {"what": "events", "sport": "tennis", "cursor": "None"}, "^cursor not recognised"),
         ):
-            with self.assertRaisesRegex(ValueError, f"^{field} is empty"):
+            with self.assertRaisesRegex(ValueError, says):
                 self.run_tool(tool, **args)
-        with self.assertRaisesRegex(ValueError, "^what is one of sports, events, bookmakers and regions, not leagues"):
-            self.run_tool(LookupTool, what="leagues")
         self.assertEqual(api.asked, [])
 
-    def test_raw_odds_shows_every_event_once_and_buys_none_again(self):
-        board = [raw_event(n, size=20_000) for n in range(5)]  # one fits in a reply
+    def test_raw_odds_shows_every_event_once_and_buys_few_twice(self):
+        for size, count, extra in ((0, 100, 0), (900, 100, 6), (9_000, 12, 6), (20_000, 7, 14), (40_000, 4, 6)):
+            events = [raw_event(n, size=size) for n in range(count)]
+            if size == 40_000:  # each longer than a whole reply, in its bookmakers
+                events = [raw_event(n, books=[f"book_{b}" for b in range(400)]) for n in range(count)]
+            api = self.use(Api(cost=None, replies=board(events)))
+            for limit in (100, 10, 1):
+                api.spent = 0
+                seen = self.walk(RawOddsTool, "events", "id", limit=limit, **RAW)
+                self.assertEqual(sorted(seen), sorted(e["id"] for e in events), (size, limit))
+                self.assertLessEqual(api.spent, count + extra, (size, limit))
+            ids = ",".join(e["id"] for e in events)
+            self.assertEqual(sorted(self.walk(RawOddsTool, "events", "id", limit=100, event_ids=ids, markets="h2h")), sorted(ids.split(",")))
 
-        def serve(query):
-            if "eventIds" in query:
-                return 200, {"meta": META, "data": [e for e in board if e["id"] in query["eventIds"].split(",")]}
-            start = int(query.get("cursor", 0))
-            following = str(start + 3) if start + 3 < len(board) else None
-            return 200, {"meta": {**META, "total": len(board), "next_cursor": following}, "data": board[start : start + 3]}
+    def test_raw_odds_stays_under_the_limit_page_by_page(self):
+        api = self.use(Api(cost=None, replies=board([raw_event(n) for n in range(10)])))
+        out = self.run_tool(RawOddsTool, token_limit="10", **RAW)  # priced at 10: no token to spare for rounding up
+        self.assertEqual((len(out["events"]), out["next_cursor"], api.spent), (3, "|3", 3))
+        out = self.run_tool(RawOddsTool, token_limit="11", **RAW)
+        self.assertEqual((len(out["events"]), "next_cursor" in out), (10, False))
 
-        api = self.use(Api(cost=None, replies={"/v2/odds/raw": serve}))
-        out = self.run_tool(RawOddsTool, limit=3, **RAW)
-        seen, total = [e["id"] for e in out["events"]], out["total"]
-        while cursor := out.get("next_cursor"):
-            out = self.run_tool(RawOddsTool, limit=3, cursor=cursor, **RAW)
-            seen += [e["id"] for e in out["events"]]
-            self.assertLess(len(api.asked), 30, "the pages never end")
-        self.assertEqual((seen, total), ([f"or_evt_{n}" for n in range(5)], 5))
-        self.assertEqual(api.spent, 3 + 1 + 1 + 2 + 1)  # two pages bought whole, then what was left of each, one by one
-        for asked, size, fitted, following in ((1, 20_000, 1, "1|"), (1, 9_000, 1, "2|"), (2, 9_000, 2, "2|"), (2, 20_000, 1, "1|")):
-            board[:] = [raw_event(n, size=size) for n in range(5)]  # one more next time, if half the reply was free
-            out = self.run_tool(RawOddsTool, limit=3, cursor=f"{asked}|{','.join(seen)}|", **RAW)
-            self.assertEqual((len(out["events"]), out["next_cursor"][:2]), (fitted, following))
-        board[:2] = [raw_event(0, size=9_000), raw_event(1, size=25_000)]
-        out = self.run_tool(RawOddsTool, limit=3, cursor=f"2|{','.join(seen)}|", **RAW)
-        self.assertEqual((len(out["events"]), out["next_cursor"][:2]), (1, "1|"))  # no more than fitted, though half was free
-
-        board[:] = [raw_event(n, size=20_000) for n in range(5)]
-        out = self.run_tool(RawOddsTool, limit=3, **RAW)
-        del board[1]  # it starts, and leaves the board, before the next call
-        out = self.run_tool(RawOddsTool, limit=3, cursor=out["next_cursor"], **RAW)
-        self.assertEqual(out["events"], [])
-        out = self.run_tool(RawOddsTool, limit=3, cursor=out["next_cursor"], **RAW)
-        self.assertEqual([e["id"] for e in out["events"]], ["or_evt_2"])
-        out = self.run_tool(RawOddsTool, limit=3, cursor="1|or_evt_1|", **RAW)
-        self.assertEqual((out["events"], out["note"]), ([], "The events left over are no longer on the board."))
-
-    def test_a_next_page_asks_for_no_more_ids_than_the_api_takes(self):
-        api = self.use(Api())
+    def test_an_event_that_is_gone_is_named_and_a_merged_one_is_shown(self):
+        merged = {**raw_event(5), "previous_ids": ["or_evt_4"]}
+        self.use(Api(replies=board([raw_event(1), merged])))
+        out = self.run_tool(RawOddsTool, event_ids="or_evt_1, or_evt_4, or_evt_9", markets="h2h")
+        self.assertEqual([e["id"] for e in out["events"]], ["or_evt_1", "or_evt_5"])
+        self.assertEqual(out["note"], "Not on the board now, or without these markets and bookmakers: or_evt_9.")
+        out = self.run_tool(RawOddsTool, event_ids="or_evt_9", markets="h2h")
+        self.assertEqual((out["events"], out["note"]), ([], "Not on the board now, or without these markets and bookmakers: or_evt_9."))
         ids = [f"or_evt_{n}" for n in range(70)]
-        out = self.run_tool(RawOddsTool, limit=100, cursor=f"60|{','.join(ids)}|abc", **RAW)
-        self.assertEqual((api.asked[-1][1]["eventIds"].split(","), "cursor" in api.asked[-1][1]), (ids[:50], False))
-        self.assertEqual(out["next_cursor"], f"4|{','.join(ids[50:])}|abc")
-        self.run_tool(RawOddsTool, limit=5, cursor=f"0|{','.join(ids)}|abc", **RAW)  # a count a model made up
-        self.assertEqual(api.asked[-1][1]["eventIds"], "or_evt_0")
+        api = self.use(Api(replies=board([])))
+        out = self.run_tool(RawOddsTool, event_ids=",".join(ids), markets="h2h", limit=100)
+        self.assertEqual(max(len(q["eventIds"].split(",")) for _, q, _ in api.asked), 50)  # as many as the API takes
+        self.assertEqual(out["next_cursor"], f"{','.join(ids[50:])}|")
 
     def test_nothing_found_says_why(self):
-        self.use(Api(replies={path: (200, {"meta": META, "data": []}) for path in ("/v2/odds/raw", "/v2/odds/standard")}))
+        self.use(Api(replies={path: (200, {"meta": META, "data": []}) for path in ("/v2/odds/raw", "/v2/odds/standard", "/v2/events")}))
         self.assertIn("Market keys differ", self.run_tool(RawOddsTool, **RAW)["note"])
-        self.assertIn("Market keys differ", self.run_tool(MatchedOddsTool, board="standard", sports="soccer")["note"])
+        self.assertIn("filters and times", self.run_tool(MatchedOddsTool, board="standard", sports="soccer")["note"])
+        self.assertIn("No events of tennis", self.run_tool(LookupTool, what="events", sport="tennis")["note"])
         self.use(Api())
         out = self.run_tool(RawOddsTool, sports="soccer", markets="h2h,totals")
         self.assertIn("None of these events has: totals. Market keys differ", out["note"])
@@ -234,44 +260,28 @@ class PluginTest(unittest.TestCase):
         self.use(Api(replies={"/v2/odds/raw": (200, {"meta": META, "data": [event]})}))
         self.assertNotIn("note", self.run_tool(RawOddsTool, sports="soccer", markets="h2h,h2h_lay"))
 
-    def test_a_row_too_long_is_passed_over(self):
-        rows = [board_event(0, size=40_000), board_event(1), board_event(2)]
-        self.use(Api(replies={"/v2/odds/extra-place": (200, {"meta": META, "data": rows})}))
-        out = self.run_tool(MatchedOddsTool, board="extra-place", sports="horse_racing")
-        self.assertEqual([e["event_id"] for e in out["events"]], ["or_evt_1", "or_evt_2"])
-        self.assertIn("1 more events not shown; to keep the reply short", out["more"])
-        del rows[1:]  # with nothing shorter to show, it goes in whole
-        out = self.run_tool(MatchedOddsTool, board="extra-place", sports="horse_racing")
-        self.assertEqual(([e["event_id"] for e in out["events"]], "more" in out), (["or_evt_0"], False))
-        books = [f"book_{n}" for n in range(400)]  # 40,000 characters of prices in one event
-        self.use(Api(replies={"/v2/odds/raw": (200, {"meta": META, "data": [raw_event(0, books=books)]})}))
-        (event,) = self.run_tool(RawOddsTool, **RAW)["events"]
-        self.assertLess(len(json.dumps(event)), 31_000)
-        self.assertIn(f"{400 - len(event['bookmakers'])} more bookmakers not shown", event["more"])
-
-    def test_one_event_is_narrowed_by_key_or_name(self):
-        self.use(Api(replies={"/v2/odds/event/or_evt_1": (200, EVENT)}))
-        out = self.run_tool(EventOddsTool, event_id=" or_evt_1 ", bookmakers="Paddy Power", markets="h2h")
-        self.assertEqual(([b["key"] for b in out["bookmakers"]], "note" in out), (["paddy_power"], False))
-        out = self.run_tool(EventOddsTool, event_id="or_evt_1", markets="h2h")  # a venue without the market is left out
-        self.assertEqual(([b["key"] for b in out["bookmakers"]], out["region"], "note" in out), (["paddy_power"], "uk", False))
-        both = {"event_id": "or_evt_1", "region": "US", "markets": "h2h,over_under"}
-        out = self.run_tool(EventOddsTool, **both, bookmakers="ladbrokes")
-        self.assertEqual(([b["key"] for b in out["bookmakers"]], out["region"]), (["ladbrokes"], "us"))
-        out = self.run_tool(EventOddsTool, **both, limit=1)
-        self.assertEqual(([b["key"] for b in out["bookmakers"]], out["more"][:17]), (["paddy_power"], "1 more bookmakers"))
-        out = self.run_tool(EventOddsTool, event_id="or_evt_1", bookmakers="ladbrokes", markets="h2h")
-        self.assertEqual((out["bookmakers"], out["note"]), ([], "Pricing this event, but not these markets: ladbrokes."))
-        out = self.run_tool(EventOddsTool, event_id="or_evt_1", bookmakers="paddy_power,wiliam_hill", markets="h2h,totals")
-        self.assertEqual([b["key"] for b in out["bookmakers"]], ["paddy_power"])
-        self.assertIn("Not pricing this event: wiliam_hill. Pricing it: ladbrokes, paddy_power.", out["note"])
-        self.assertIn("Not among this event's markets: totals. Its markets: h2h, over_under.", out["note"])
+    def test_matched_odds_reaches_every_event_of_a_board(self):
+        rows = [board_event(n, size=9_000) for n in range(7)]
+        rows[2]["commence_time"] = rows[3]["commence_time"] = rows[1]["commence_time"]  # several start together
+        prices = [{"key": f"m{n}", "outcomes": [{"name": "x" * 300, "back": [{"price": 2.5}] * 4}] * 5} for n in range(40)]
+        rows[4]["markets"] = prices  # one race longer than a whole reply
+        self.use(Api(replies={"/v2/odds/extra-place": (200, {"meta": META, "data": rows[::-1]})}))
+        args = {"board": "extra-place", "sports": "horse_racing"}
+        self.assertEqual(self.walk(MatchedOddsTool, "events", "event_id", **args), [f"or_evt_{n}" for n in range(7)])
+        out = self.run_tool(MatchedOddsTool, **args)
+        self.assertEqual(([e["event_id"] for e in out["events"]], out["total"]), (["or_evt_0", "or_evt_1", "or_evt_2"], 7))
+        self.assertIn("4 more events not shown. next_cursor goes on from here: it reads the board again, at its full price", out["more"])
+        (long, *_) = self.run_tool(MatchedOddsTool, **args, cursor=f"{rows[3]['commence_time']}|or_evt_3", limit=1)["events"]
+        self.assertIn(f"{40 - len(long['markets'])} more markets not shown", long["more"])
 
     def test_lookup_finds_a_sport_and_costs_nothing(self):
         names = [
             ("Soccer", "soccer_premier_league", "Premier League", None, ["btts"]),
             ("Soccer", "soccer_england_premier_league", "England Premier League", "soccer_english_premier_league", ["totals"]),
             ("soccer", "soccer_english_premier_league", "English Premier League", "soccer_english_premier_league", ["h2h"]),
+            ("Soccer", "soccer_serie_a", "Serie A", "soccer_italian_serie_a", []),
+            ("Soccer", "soccer_italian_serie_a", "Italian Serie A", "soccer_italian_serie_a", []),
+            ("American Football", "american_football_nfl", "NFL", "american_football_nfl", []),
             ("Ice Hockey", "ice_hockey_nhl", "NHL", "ice_hockey_nhl", []),
             ("Table Tennis", "table_tennis_cup", "Cup", "table_tennis_cup", ["over_under_points"]),
             ("Tennis", "tennis_atp", "ATP", "tennis_atp", ["over_under_games"]),
@@ -286,17 +296,23 @@ class PluginTest(unittest.TestCase):
             return 200, {"meta": {"next_cursor": following}, "data": data}
 
         api = self.use(Api(replies={"/v2/sports": sports, "/v2/regions": (200, regions)}))
-        self.assertEqual(self.run_tool(LookupTool, what="sports")["sports"], ["ice_hockey", "soccer", "table_tennis", "tennis"])
-        out = self.run_tool(LookupTool, what="sports", sport="tennis")  # a whole sport, so not the table tennis too
-        self.assertEqual(out, {"sports": [{"key": "tennis_atp", "title": "ATP"}], "matched_markets": ["over_under_games"]})
-        self.assertEqual(self.run_tool(LookupTool, what="sports", sport="Table tennis")["matched_markets"], ["over_under_points"])
-        out = self.run_tool(LookupTool, what="sports", sport="Soccer England")
-        self.assertEqual(out, {"sports": [english], "matched_markets": ["h2h", "totals"]})
-        self.assertNotIn("matched_markets", self.run_tool(LookupTool, what="sports", sport="nhl", region="US"))
+
+        def find(words, **more):
+            return self.run_tool(LookupTool, what="sports", sport=words, **more)
+
+        whole = ["american_football", "ice_hockey", "soccer", "table_tennis", "tennis"]
+        self.assertEqual(find("")["sports"], whole)
+        self.assertEqual(find("tennis,"), {"sport": "tennis", "competitions": [{"key": "tennis_atp", "title": "ATP"}], "matched_markets": ["over_under_games"]})
+        self.assertEqual(find("Table tennis")["matched_markets"], ["over_under_points"])
+        self.assertEqual({find("football")["sport"], *(row["key"][:6] for row in find("football")["competitions"])}, {"soccer"})
+        self.assertEqual(find("Soccer England"), {"competitions": [english], "matched_markets": ["h2h", "totals"]})
+        self.assertEqual([row["key"] for row in find("serie a")["competitions"]], ["soccer_italian_serie_a"])
+        self.assertIn("No competition's name has all these words", find("quidditch")["note"])
+        self.assertNotIn("matched_markets", find("nhl", region="US"))
         self.assertEqual(api.asked[-1][1], {"region": "us", "cursor": "two"})
-        out = self.run_tool(LookupTool, what="sports", sport="premier")
-        self.assertEqual(out["sports"], [english, {"key": "soccer_premier_league", "title": "Premier League", "shared": True}])
-        self.assertIn("1 more not shown", self.run_tool(LookupTool, what="sports", sport="soccer", limit=1)["more"])
+        shared = {"key": "soccer_premier_league", "title": "Premier League", "shared": True}
+        self.assertEqual(find("premier league")["competitions"], [english, shared])
+        self.assertIn("2 more not shown", find("soccer", limit=1)["more"])
         self.assertEqual(self.run_tool(LookupTool, what="regions"), {"regions": [{"code": "us", "name": "United States"}]})
         self.assertEqual(len(self.run_tool(LookupTool, what="bookmakers", region="us")["bookmakers"]), 3)
         self.assertEqual(api.asked[-1][:2], ("/v2/bookmakers", {"region": "us"}))
@@ -320,36 +336,33 @@ class PluginTest(unittest.TestCase):
             self.assertLess(len(api.asked), 30, "the pages never end")
         self.assertEqual(seen, [f"or_evt_{n}" for n in range(5)])
         events[:] = [raw_event(n, size=20_000) for n in range(4)]
-        out = self.run_tool(LookupTool, what="events", sport="tennis")
-        self.assertEqual([e["id"] for e in out["events"]], ["or_evt_0"])  # two of these are too long for a reply
-        out = self.run_tool(LookupTool, what="events", sport="tennis", cursor=out["next_cursor"])
-        self.assertEqual([e["id"] for e in out["events"]], ["or_evt_1"])
+        self.assertEqual(self.walk(LookupTool, "events", "id", what="events", sport="tennis"), [f"or_evt_{n}" for n in range(4)])
 
     def test_errors_say_what_to_do_and_never_carry_the_key(self):
         unknown = {"error": {"code": "unknown_bookmaker", "message": f"no such venue {KEY}", "valid": ["bet365", "ladbrokes"]}}
-        empty = {"error": {"code": "insufficient_tokens", "message": "not enough"}}
         api = self.use(Api(replies={"/v2/odds/raw": (400, unknown)}))
-        with self.assertRaisesRegex(ValueError, "unknown_bookmaker.*Accepted: bet365, ladbrokes") as caught:
-            self.run_tool(RawOddsTool, **RAW, bookmakers="nope")
+        api.cost = 0
+        api.replies["/v2/odds/raw"] = (400, unknown)
+        with mock.patch.object(api, "open", side_effect=api.open) as opened:
+            with self.assertRaisesRegex(ValueError, "unknown_bookmaker.*Accepted: bet365, ladbrokes") as caught:
+                self.run_tool(RawOddsTool, **RAW, bookmakers="nope")
+            self.assertEqual(opened.call_count, 2)
         self.assertNotIn(KEY, str(caught.exception))
-        api.replies["/v2/odds/event/or_evt_1"] = (404, {"error": {"code": "unknown_event", "message": "No such event"}})
-        with self.assertRaisesRegex(ValueError, "unknown_event.*looked for in uk: name the region"):
-            self.run_tool(EventOddsTool, event_id="or_evt_1", markets="h2h")
-        running = {"code": "unknown_event", "message": "Event 'or_evt_1' is in play: ask with inPlay=include."}
-        api.replies["/v2/odds/event/or_evt_1"] = (404, {"error": running})
-        with self.assertRaisesRegex(ValueError, "inPlay=include.$"):  # the region was right
-            self.run_tool(EventOddsTool, event_id="or_evt_1", markets="h2h")
-        api.replies["/v2/odds/raw"] = (402, empty)
+        api.replies["/v2/odds/raw"] = (402, {"error": {"code": "insufficient_tokens", "message": "not enough"}})
         with self.assertRaisesRegex(ValueError, "insufficient_tokens: not enough"):
             self.run_tool(RawOddsTool, **RAW)
         with mock.patch.object(api, "open", side_effect=TimeoutError("timed out")):
             with self.assertRaisesRegex(ValueError, "may already have spent its tokens"):
                 self.run_tool(RawOddsTool, **RAW)
 
-    def test_the_key_is_checked_when_it_is_saved(self):
+    def test_the_key_and_the_limit_are_checked_when_they_are_saved(self):
         api = self.use(Api())
         OddsRelayProvider().validate_credentials({"api_key": KEY})
-        self.assertEqual([path for path, _, _ in api.asked], ["/v2/usage"])
+        OddsRelayProvider().validate_credentials({"api_key": KEY, "token_limit": "2000"})
+        self.assertEqual([path for path, _, _ in api.asked], ["/v2/usage"] * 2)
+        with self.assertRaisesRegex(ToolProviderCredentialValidationError, "Token limit is a whole number, such as 500") as caught:
+            OddsRelayProvider().validate_credentials({"api_key": KEY, "token_limit": KEY})  # pasted into the wrong box
+        self.assertNotIn(KEY, str(caught.exception))
         api.replies["/v2/usage"] = (401, {"error": {"code": "invalid_api_key", "message": "unknown key"}})
         with self.assertRaisesRegex(ToolProviderCredentialValidationError, "invalid_api_key"):
             OddsRelayProvider().validate_credentials({"api_key": KEY})

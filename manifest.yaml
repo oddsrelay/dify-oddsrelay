@@ -5,21 +5,19 @@ name: oddsrelay
 label:
   en_US: OddsRelay
 description:
-  en_US: "UK and Irish bookmaker odds matched to exchange lay prices, and raw odds in 20 more regions. Every call can be priced first, and none runs above the token limit you set."
+  en_US: "UK and Irish bookmaker odds matched to exchange lay prices, and raw odds in 20 more regions. Every call can be priced first, and none is made above the token limit you set."
 icon: icon.svg
 tags:
   - entertainment
   - search
 resource:
   memory: 268435456
-  permission:
-    tool:
-      enabled: true
+  permission: {}
 plugins:
   tools:
     - provider/oddsrelay.yaml
 meta:
-  version: 0.1.0
+  version: 0.0.2
   arch:
     - amd64
     - arm64

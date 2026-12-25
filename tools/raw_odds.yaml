@@ -5,17 +5,26 @@ identity:
     en_US: Raw odds
 description:
   human:
-    en_US: "Each bookmaker's own prices for the events of a sport, in any region your key reads."
-  llm: "Reads each bookmaker's own prices for the events of a sport, in the UK and Ireland (with exchange prices) or 20 more regions. A call spends tokens. It is priced first, and not made above the limit set for this tool. Name bookmakers to keep the price and the reply small. Get keys from lookup, which costs nothing."
+    en_US: "Each bookmaker's own prices, for the events of a sport or for the events you name, in any region your key reads."
+  llm: "Reads each bookmaker's own prices, for the events of a sport or for the events named in event_ids, in the UK and Ireland (with exchange prices) or 20 more regions. For one competition, one day, the events in play or a few events, list them with lookup (what: events), which costs nothing, and name them in event_ids: a competition's key in sports, a start time, or in_play only, costs as much as the whole sport. A call spends tokens. It is priced first, and not made above the limit the user set. Name bookmakers to keep the price and the reply small."
 parameters:
   - name: sports
     type: string
-    required: true
+    required: false
     label:
       en_US: Sports
     human_description:
-      en_US: "One or more sport or competition keys, separated by commas, such as soccer or basketball_nba. The Lookup tool lists them for each region."
-    llm_description: "Sport or competition keys from lookup, separated by commas, such as soccer (football) or basketball_nba"
+      en_US: "One or more sport or competition keys, separated by commas, such as soccer or basketball_nba. Lookup lists them for each region. Fill in this or Event ids."
+    llm_description: "Sport or competition keys from lookup, separated by commas, such as soccer (football) or basketball_nba. Leave empty with event_ids"
+    form: llm
+  - name: event_ids
+    type: string
+    required: false
+    label:
+      en_US: Event ids
+    human_description:
+      en_US: "Only these events, separated by commas, whether or not they have started: the cheapest way to read one competition, one day or a few events. Lookup lists the ids at no cost. Sports, the start times and In play are then left out."
+    llm_description: "Event ids from lookup or another odds reply, separated by commas, instead of sports: far cheaper for one competition, one day or a few events. sports, in_play and the start times are then not used"
     form: llm
   - name: region
     type: string
@@ -80,8 +89,8 @@ parameters:
     label:
       en_US: Starts by
     human_description:
-      en_US: "Only events that start at or before this time, such as 2027-01-02T18:00:00Z."
-    llm_description: "Latest start time, ISO 8601"
+      en_US: "Only events that start at or before this time, such as 2027-01-02T18:00:00Z. A date alone means the end of that day."
+    llm_description: "Latest start time, ISO 8601. A date alone means the end of that day"
     form: llm
   - name: limit
     type: number
@@ -92,8 +101,8 @@ parameters:
     label:
       en_US: Most events
     human_description:
-      en_US: "The most events to return, up to 100. total counts every match."
-    llm_description: "The most events to return, up to 100. total counts every match."
+      en_US: "The most events to return, up to 100. A reply stops sooner when it is full. total counts every event of the sport that matches."
+    llm_description: "The most events to return, up to 100. A reply stops sooner when it is full. total counts every event of the sport that matches."
     form: llm
   - name: cursor
     type: string
@@ -101,8 +110,8 @@ parameters:
     label:
       en_US: Next page
     human_description:
-      en_US: "next_cursor from the previous reply, with every other field the same. Each page is a priced call. Go on without a long pause: the place in the list is kept for five minutes."
-    llm_description: "next_cursor from the previous reply, with the same other arguments. Each page is a priced call. Go on without a long pause: the place in the list is kept for five minutes"
+      en_US: "next_cursor from the previous reply, with every other field the same. Each page is a priced call. Go on without a long pause: a place in a sport's list is kept for five minutes."
+    llm_description: "next_cursor from the previous reply, copied whole, with the same other arguments. Each page is a priced call. Go on without a long pause: a place in a sport's list is kept for five minutes"
     form: llm
   - name: quote
     type: boolean
@@ -111,19 +120,9 @@ parameters:
     label:
       en_US: Price only
     human_description:
-      en_US: "Ask what this call would cost, without making it. Asking costs no tokens."
-    llm_description: "true asks what this exact call would cost and returns the price only, spending nothing"
+      en_US: "Ask the most this call can cost, without making it. Asking costs no tokens."
+    llm_description: "true asks the most this exact call can cost and returns the price only, spending nothing"
     form: llm
-  - name: max_tokens
-    type: number
-    required: false
-    default: 500
-    min: 0
-    label:
-      en_US: Token limit
-    human_description:
-      en_US: "A call priced above this many tokens is not made. The model cannot change it."
-    form: form
 extra:
   python:
     source: tools/raw_odds.py

@@ -20,10 +20,19 @@ credentials_for_provider:
     help:
       en_US: "Sign up at app.oddsrelay.io/signup and copy the key from your dashboard. Checking the key costs no tokens."
     url: https://app.oddsrelay.io/signup
+  token_limit:
+    type: text-input
+    required: false
+    default: "500"
+    label:
+      en_US: Token limit
+    placeholder:
+      en_US: "500"
+    help:
+      en_US: "The most tokens one call may cost. A call priced above it is not made. It is kept here, not in the tools, so a model cannot change it."
 tools:
   - tools/matched_odds.yaml
   - tools/raw_odds.yaml
-  - tools/event_odds.yaml
   - tools/lookup.yaml
 extra:
   python:

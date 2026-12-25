@@ -1,63 +1,115 @@
-import json
 from collections.abc import Generator
+from functools import partial
 from typing import Any
 
 from dify_plugin import Tool
 from dify_plugin.entities.tool import ToolInvokeMessage
+from oddsrelay import OddsRelay, Result
 
-from tools.shared import MARKETS, NOTHING, REPLY_BUDGET, fit, need, rows_wanted, spend, split
+from tools.shared import (
+    MARKETS,
+    NOTHING,
+    REPLY_BUDGET,
+    fit,
+    need,
+    place,
+    price,
+    read,
+    rows_wanted,
+    shorten,
+    size,
+    split,
+    token_limit,
+    until,
+)
+
+FIRST = 3  # events read before the tool knows how long this board's events are
+PLACE = r"((?:or_evt_\w+(?:,or_evt_\w+)*)?)\|([\w=-]*)"  # next_cursor: "<ids of events not shown yet>|<the API's cursor>"
 
 
 class RawOddsTool(Tool):
     def _invoke(self, tool_parameters: dict[str, Any]) -> Generator[ToolInvokeMessage]:
-        p = tool_parameters
-        limit = rows_wanted(p, 10)
-        # A page can be bought whole and still be too long for one reply. The next call then asks for the events left
-        # over by id, as many as fitted last time (one more when half the reply was free), and pays for those alone.
-        # When none is left, the API's cursor goes on.
-        # Our cursor is "<how many>|<ids left, separated by commas>|<the API's cursor>".
-        count, ids, cursor = (str(p.get("cursor") or "").strip().split("|") + ["", ""])[:3]
-        if not ids:
-            count, cursor = "0", cursor or count
-        waiting, now = split(ids) or [], min(int(count) if count.isdecimal() else 1, limit, 50) or 1  # the API takes 50 ids
+        yield self.create_json_message(read(self, lambda client: self.odds(client, tool_parameters)))
 
-        def shape(body: dict[str, Any]) -> dict[str, Any]:
-            shown, rest = fit(body["data"], limit)
-            left = waiting[now:] + [event["id"] for event in rest]  # a long one goes to the back
-            following = cursor if waiting else body["meta"].get("next_cursor") or ""
-            out = {key: body["meta"].get(key) for key in ("region", "processed_at")} | {"events": shown}
-            if not waiting:
-                out["total"] = body["meta"].get("total")
-            if left:
-                more = not rest and 2 * len(json.dumps(shown)) <= REPLY_BUDGET
-                out["next_cursor"] = f"{len(shown) + more}|{','.join(left)}|{following}"
-            elif following:
-                out["next_cursor"] = following
-            elif not shown:
-                out["note"] = "The events left over are no longer on the board." if waiting else NOTHING
-            held = {market["key"] for event in body["data"] for book in event["bookmakers"] for market in book["markets"]}
-            if shown and (lost := [key for key in need(p, "markets", "h2h") if key.lower() not in held]):
-                out["note"] = f"None of these events has: {', '.join(lost)}. {MARKETS}"
-            return out
+    def odds(self, client: OddsRelay, p: dict[str, Any]) -> dict[str, Any]:
+        limit, markets, named = rows_wanted(p, 10), need(p, "markets", "h2h"), split(p.get("event_ids"))
+        if not named:
+            need(p, "sports", "soccer, or fill in event_ids")
+        ids, cursor = place(p, PLACE) or (",".join(named or []), "")
+        waiting = split(ids) or []
+        playing = p.get("in_play") or None
+        same = {"region": split(str(p.get("region") or "").lower()), "bookmakers": split(p.get("bookmakers")), "markets": markets}
 
-        yield self.create_json_message(
-            spend(
-                self,
-                p,
-                lambda client, **price: client.raw(
-                    region=split(str(p.get("region") or "").lower()),
-                    sports=need(p, "sports", "soccer"),
-                    bookmakers=split(p.get("bookmakers")),
-                    markets=need(p, "markets", "h2h"),
-                    in_play=p.get("in_play") or None,
-                    commence_time_from=p.get("commence_from") or None,
-                    commence_time_to=p.get("commence_to") or None,
-                    event_ids=waiting[:now] or None,
-                    limit=limit,
-                    cursor=None if waiting else cursor or None,
-                    **price,
-                ),
-                shape,
-                "Naming fewer bookmakers, markets or regions, or a smaller limit, lowers the price.",
+        def page(n: int, **quote: Any) -> Result:
+            if waiting:
+                # An event read by its id costs its own share of the whole board. Naming its sport, a time or "only in
+                # play" beside the id would raise that, so none of them is sent.
+                state = "include" if named or playing == "only" else playing
+                return client.raw(**same, event_ids=waiting[:n], in_play=state, limit=n, **quote)
+            return client.raw(
+                **same,
+                sports=split(p.get("sports")),
+                in_play=playing,
+                commence_time_from=p.get("commence_from") or None,
+                commence_time_to=until(p.get("commence_to")),
+                limit=n,
+                cursor=cursor or None,
+                **quote,
             )
-        )
+
+        most = min(limit, len(waiting), 50) if waiting else limit  # the API takes 50 ids
+        # The price of every event this call may read. It then buys them a few at a time and stops when the reply is full,
+        # so what does not fit is not paid for. Each page rounds its price up, so each one after the first needs a token
+        # to spare under the limit.
+        asked = price(self, p, partial(page, most), NARROW)
+        if p.get("quote"):
+            return {"quote": asked}
+        spare = token_limit(self.runtime.credentials) - asked["cost"]
+        by_id, shown, room, spent, read_so_far, gone, held = bool(waiting), [], REPLY_BUDGET, 0, 0, [], set()
+        n = FIRST
+        while True:
+            n = min(n, most - read_so_far)
+            res = page(n)
+            rows, meta = res.data["data"], res.data["meta"]
+            read_so_far += n
+            spent += res.tokens.cost or 0
+            held |= {market["key"] for event in rows for book in event["bookmakers"] for market in book["markets"]}
+            if by_id:
+                back = {event["id"] for event in rows}.union(*(event.get("previous_ids") or [] for event in rows))
+                gone += [id for id in waiting[:n] if id not in back]
+                waiting = waiting[n:]
+            else:
+                cursor = meta.get("next_cursor") or ""
+            kept = fit(rows, len(rows), room)
+            if rows and not shown and not kept:  # longer than a whole reply
+                kept, rows = 1, [shorten(rows[0]), *rows[1:]]
+            shown += rows[:kept]
+            room -= sum(map(size, rows[:kept]))
+            waiting = [event["id"] for event in rows[kept:]] + waiting
+            # Next, as many as are likely to fit in the room left, going by those shown so far.
+            n = room * len(shown) // (REPLY_BUDGET - room) if shown else 2 * n
+            if kept < len(rows) or n < 1 or spare < 1 or read_so_far >= most or not (waiting if by_id else cursor):
+                break
+            spare -= 1
+
+        out = {"region": meta.get("region"), "processed_at": meta.get("processed_at"), "events": shown}
+        if not by_id:
+            out["total"] = meta.get("total")
+        if waiting or cursor:
+            out["next_cursor"] = f"{','.join(waiting)}|{cursor}"
+        notes = []
+        if gone:
+            notes.append(f"Not on the board now, or without these markets and bookmakers: {', '.join(gone)}.")
+        if not shown:
+            notes += [] if gone else [NOTHING]
+        elif lost := [key for key in markets if key.lower() not in held]:
+            notes.append(f"None of these events has: {', '.join(lost)}. {MARKETS}")
+        if notes:
+            out["note"] = " ".join(notes)
+        return {**out, "tokens": {"cost": spent, "remaining": res.tokens.remaining}}
+
+
+NARROW = (
+    "Naming fewer bookmakers, markets or regions, or a smaller limit, lowers the price. One competition, one day or only what "
+    "is in play costs as much as the whole sport: list those events with lookup, at no cost, and name them in event_ids."
+)

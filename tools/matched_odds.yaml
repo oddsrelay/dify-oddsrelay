@@ -6,7 +6,7 @@ identity:
 description:
   human:
     en_US: "UK and Irish bookmakers' back prices beside the exchanges' lay prices, event by event. The dutching board holds bookmakers' prices alone."
-  llm: "Reads a matched board for the UK and Ireland: bookmaker back prices beside exchange lay prices or, on dutching, back prices that cover every outcome of an event. For any other region use raw_odds. A call spends tokens. It is priced first, and not made above the limit set for this tool. Get keys from lookup, which costs nothing."
+  llm: "Reads a matched board for the UK and Ireland: bookmaker back prices beside exchange lay prices or, on dutching, back prices that cover every outcome of an event. For any other region use raw_odds. A call spends tokens. It is priced first, and not made above the limit the user set. Get keys from lookup, which costs nothing."
 parameters:
   - name: board
     type: select
@@ -88,20 +88,29 @@ parameters:
     label:
       en_US: Starts by
     human_description:
-      en_US: "Only events that start at or before this time, such as 2027-01-02T18:00:00Z."
-    llm_description: "Latest start time, ISO 8601"
+      en_US: "Only events that start at or before this time, such as 2027-01-02T18:00:00Z. A date alone means the end of that day."
+    llm_description: "Latest start time, ISO 8601. A date alone means the end of that day"
     form: llm
   - name: limit
     type: number
     required: false
-    default: 10
+    default: 100
     min: 1
     max: 100
     label:
       en_US: Most events
     human_description:
-      en_US: "The most events to return, up to 100. more counts the rest."
-    llm_description: "The most events to return, up to 100. more counts the rest."
+      en_US: "The most events to return, up to 100. A reply stops sooner when it is full. Fewer events do not cost less."
+    llm_description: "The most events to return, up to 100. A reply stops sooner when it is full. Fewer events do not cost less"
+    form: llm
+  - name: cursor
+    type: string
+    required: false
+    label:
+      en_US: Next page
+    human_description:
+      en_US: "next_cursor from the previous reply, with every other field the same. The board is read again, at its full price."
+    llm_description: "next_cursor from the previous reply, copied whole, with the same other arguments. The board is read again, at its full price: narrow the filters first where you can"
     form: llm
   - name: quote
     type: boolean
@@ -113,16 +122,6 @@ parameters:
       en_US: "Ask what this call would cost, without making it. Asking costs no tokens."
     llm_description: "true asks what this exact call would cost and returns the price only, spending nothing"
     form: llm
-  - name: max_tokens
-    type: number
-    required: false
-    default: 500
-    min: 0
-    label:
-      en_US: Token limit
-    human_description:
-      en_US: "A call priced above this many tokens is not made. The model cannot change it."
-    form: form
 extra:
   python:
     source: tools/matched_odds.py

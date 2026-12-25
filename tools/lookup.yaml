@@ -49,6 +49,24 @@ parameters:
       en_US: "One region code, such as uk or us. Left empty, uk."
     llm_description: "One region code, such as uk or us. Left empty, uk."
     form: llm
+  - name: commence_from
+    type: string
+    required: false
+    label:
+      en_US: Starts from
+    human_description:
+      en_US: "For events: only those that start at or after this time, such as 2027-01-02T12:00:00Z."
+    llm_description: "For events: earliest start time, ISO 8601"
+    form: llm
+  - name: commence_to
+    type: string
+    required: false
+    label:
+      en_US: Starts by
+    human_description:
+      en_US: "For events: only those that start at or before this time, such as 2027-01-02T18:00:00Z. A date alone means the end of that day."
+    llm_description: "For events: latest start time, ISO 8601. A date alone means the end of that day"
+    form: llm
   - name: limit
     type: number
     required: false
@@ -68,7 +86,7 @@ parameters:
       en_US: Next page
     human_description:
       en_US: "For events: next_cursor from the previous reply, with every other field the same."
-    llm_description: "For events: next_cursor from the previous reply, with the same other arguments, within five minutes"
+    llm_description: "For events: next_cursor from the previous reply, copied whole, with the same other arguments, within five minutes"
     form: llm
 extra:
   python:

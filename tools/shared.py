@@ -1,22 +1,23 @@
-"""What the four tools share: reading the form, pricing a call before it is made, and fitting a reply to a model."""
+"""What the three tools share: reading the form, pricing a call before it is made, and fitting a reply to a model."""
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
 from dify_plugin import Tool
-from oddsrelay import APIError, OddsRelay, OddsRelayError, QuoteTooHigh, Result
+from oddsrelay import APIError, OddsRelay, OddsRelayError, Result
 
-DEFAULT_MAX_TOKENS = 500  # the limit when max_tokens is left empty: a call priced above it is not made
+DEFAULT_TOKEN_LIMIT = 500  # when the setting beside the API key is empty
 REPLY_BUDGET = 30_000  # characters of rows per reply, so one reply fits in a model's context
+PARTS = ("bookmakers", "markets", "outcomes", "back")
 MARKETS = (
-    "Market keys differ: raw_odds and event_odds take keys such as h2h, h2h_lay, handicap and over_under, and "
-    "outright_winner for racing and golf. For matched_odds they change with the sport: lookup lists them when the sport "
-    "is named."
+    "Market keys differ: raw_odds takes keys such as h2h, h2h_lay, handicap and over_under, and outright_winner for "
+    "racing and golf. For matched_odds they change with the sport: lookup lists them when the sport is named."
 )
 NOTHING = (
-    "Nothing on the board matches these filters now. Lookup lists the sports and bookmakers of each region at no cost. "
-    + MARKETS
+    "Nothing on the board matches these filters and times now. Lookup lists the sports and bookmakers of each region at "
+    "no cost. " + MARKETS
 )
 
 
@@ -33,7 +34,38 @@ def need(p: dict[str, Any], field: str, example: str) -> list[str]:
 
 
 def rows_wanted(p: dict[str, Any], default: int) -> int:
-    return min(max(int(p.get("limit") or default), 1), 100)
+    try:
+        return min(max(int(p.get("limit") or default), 1), 100)
+    except ValueError:
+        raise OddsRelayError(f"limit is a number from 1 to 100, not {p['limit']}. Nothing was asked and nothing spent.") from None
+
+
+def place(p: dict[str, Any], pattern: str) -> tuple[str, ...] | None:
+    """Where the last reply stopped, read from its next_cursor. None on a first call; anything else is refused."""
+    cursor = str(p.get("cursor") or "").strip()
+    if not cursor:
+        return None
+    if found := re.fullmatch(pattern, cursor):
+        return found.groups()
+    raise OddsRelayError(
+        "cursor not recognised: pass next_cursor exactly as the last reply gave it, or leave it out to start at the "
+        "beginning. Nothing was asked and nothing spent."
+    )
+
+
+def until(value: Any) -> str | None:
+    """A latest start time. A date alone means the end of that day; the API would read it as its first moment."""
+    text = str(value or "").strip()
+    return f"{text}T23:59:59Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text) else text or None
+
+
+def token_limit(credentials: dict[str, Any]) -> int:
+    """The most one call may cost. It is kept beside the API key, where a model cannot change it."""
+    text = str(credentials.get("token_limit") or DEFAULT_TOKEN_LIMIT).strip()
+    if text.isdecimal():
+        return int(text)
+    # The text is not repeated: somebody may have pasted the key into the wrong box.
+    raise OddsRelayError(f"Token limit is a whole number, such as {DEFAULT_TOKEN_LIMIT}: change it beside the API key.")
 
 
 def read(tool: Tool, work: Callable[[OddsRelay], dict[str, Any]]) -> dict[str, Any]:
@@ -45,27 +77,17 @@ def read(tool: Tool, work: Callable[[OddsRelay], dict[str, Any]]) -> dict[str, A
         raise ValueError(explain(err)) from None
 
 
-def spend(
-    tool: Tool, p: dict[str, Any], call: Callable[..., Result], shape: Callable[[Any], dict[str, Any]], narrow: str
-) -> dict[str, Any]:
-    """Price one call, then stop there (quote), refuse it (above max_tokens) or make it."""
-
-    def work(client: OddsRelay) -> dict[str, Any]:
-        if p.get("quote"):
-            price = call(client, quote=True).data
-            return {"quote": {"cost": price["cost"], "remaining": price["remaining"]}}
-        limit = p.get("max_tokens")
-        try:
-            res = call(client, max_tokens=DEFAULT_MAX_TOKENS if limit is None or limit == "" else int(limit))
-        except QuoteTooHigh as err:
-            raise OddsRelayError(
-                f"over_max_tokens: this call is priced at {err.cost} tokens, above this tool's Token limit of "
-                f"{err.max_tokens}, so it was not made and nothing was spent. {narrow} Only the person who set up "
-                "this tool can raise the limit, in its settings."
-            ) from None
-        return {**shape(res.data), "tokens": {"cost": res.tokens.cost, "remaining": res.tokens.remaining}}
-
-    return read(tool, work)
+def price(tool: Tool, p: dict[str, Any], call: Callable[..., Result], narrow: str) -> dict[str, Any]:
+    """Ask what a call costs, which is free. Above the limit that ends it, unless the price was all that was wanted."""
+    limit = token_limit(tool.runtime.credentials)
+    asked = call(quote=True).data
+    if asked["cost"] > limit and not p.get("quote"):
+        raise OddsRelayError(
+            f"over_token_limit: this call is priced at {asked['cost']} tokens, above the Token limit of {limit}, so it was "
+            f"not made and nothing was spent. {narrow} Only the person who set up OddsRelay in Dify can raise the limit, "
+            "beside the API key."
+        )
+    return {"cost": asked["cost"], "remaining": asked["remaining"]}
 
 
 def explain(err: Exception) -> str:
@@ -82,26 +104,29 @@ def explain(err: Exception) -> str:
     return text
 
 
-def fit(rows: list[Any], limit: int) -> tuple[list[Any], list[Any]]:
-    """The rows that go in this reply, and the rest. A row too long for the room left is passed over."""
-    shown, rest, size = [], [], 0
-    for row in rows:
-        length = len(json.dumps(row))
-        if len(shown) < limit and size + length <= REPLY_BUDGET:
-            shown.append(row)
-            size += length
-        else:
-            rest.append(row)
-    if rest and not shown:  # each is too long for a reply, so one goes in, with the bookmakers that fit
-        row = rest.pop(0)
-        shown.append({**row, **trim(row["bookmakers"], 100, "bookmakers")} if "bookmakers" in row else row)
-    return shown, rest
+def size(row: Any) -> int:
+    return len(json.dumps(row))
 
 
-def trim(rows: list[Any], limit: int, noun: str) -> dict[str, Any]:
-    """The rows that fit, and a note counting the rest."""
-    shown, rest = fit(rows, limit)
-    if not rest:
-        return {noun: shown}
-    why = "to keep the reply short: narrow the filters" if len(shown) < limit else "raise limit (up to 100) or narrow the filters"
-    return {noun: shown, "more": f"{len(rest)} more {noun} not shown; {why} (a new call, priced again)."}
+def fit(rows: list[Any], limit: int, room: int = REPLY_BUDGET) -> int:
+    """How many of the first rows go in this reply: those that fit, and never more than `limit`."""
+    n = 0
+    for row in rows[:limit]:
+        room -= size(row)
+        if room < 0:
+            break
+        n += 1
+    return n
+
+
+def shorten(row: dict[str, Any], room: int = REPLY_BUDGET) -> dict[str, Any]:
+    """A row too long for a whole reply, with as many of its bookmakers, markets or outcomes as fit, and a count of the rest."""
+    part = next((name for name in PARTS if isinstance(row.get(name), list)), None)
+    if size(row) <= room or not part:
+        return row
+    room -= size({**row, part: []})
+    kept = max(fit(row[part], len(row[part]), room), 1)
+    out = {**row, part: [shorten(each, room) for each in row[part][:kept]]}
+    if left := len(row[part]) - kept:
+        out["more"] = f"{left} more {part} not shown, to keep the reply short: name the bookmakers and markets you want."
+    return out

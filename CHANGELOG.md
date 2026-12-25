@@ -4,9 +4,9 @@
 
 The first version, built on the `oddsrelay` Python client and the OddsRelay API's OpenAPI document `2026-07-08`.
 
-- Four tools that only read: Matched odds, Raw odds, One event and Lookup.
-- The three odds tools price each call first. "Price only" stops there; "Token limit" refuses a call priced above it.
-- Long lists are cut to keep a reply short. Raw odds then goes on with the events not yet shown, and pays for those
-  alone.
-- Lookup finds a competition by a few words of its name.
-- The key is checked when it is saved, with a call that costs no tokens.
+- Three tools that only read: Matched odds, Raw odds and Lookup.
+- The odds tools price each call first. "Price only" stops there; the token limit, kept beside the API key where a model
+  cannot change it, refuses a call priced above it.
+- Raw odds reads a sport, or the events named by id. It buys a few events at a time and stops when the reply is full.
+- Lookup finds a competition by a few words of its name, and lists its events with their ids. It costs no tokens.
+- The key and the token limit are checked when they are saved, with a call that costs no tokens.

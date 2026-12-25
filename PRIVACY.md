@@ -13,8 +13,9 @@ Do not type personal data into the filters. None of them needs any.
 
 ## What the plugin keeps
 
-Nothing. It writes no file and no log, and holds a reply only while it hands it to Dify. Your Dify server stores the
-API key among its tool credentials, and may keep each run in its own logs.
+Nothing. It writes no file, and holds a reply only while it hands it to Dify. Your Dify server stores the API key and the
+token limit among its tool credentials. It may keep each run in its own logs, and the message of a failed call, which can
+repeat a filter you typed. The key is never in a message.
 
 ## What OddsRelay keeps
 
