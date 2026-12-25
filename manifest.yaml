@@ -5,7 +5,7 @@ name: oddsrelay
 label:
   en_US: OddsRelay
 description:
-  en_US: "UK and Irish bookmaker odds matched to exchange lay prices, and raw odds in 20 more regions. Every call can be priced first, and none is made above the token limit you set."
+  en_US: "Sports betting odds: UK and Irish bookmakers matched to exchange lay prices, and raw odds in 20 more regions. Every call can be priced first, and none is made above the token limit you set."
 icon: icon.svg
 tags:
   - entertainment

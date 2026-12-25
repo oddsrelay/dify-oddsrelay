@@ -4,8 +4,12 @@
 **Version:** 0.1.0
 **Type:** tool
 
-UK and Irish bookmaker odds matched to exchange lay prices, and raw odds in 20 more regions. The plugin gives a Dify
-agent, chatflow or workflow three tools that only read. It is made by the OddsRelay team, who run the API it reads.
+Sports betting odds for Dify: UK and Irish bookmakers matched to exchange lay prices, and raw odds in 20 more regions.
+The plugin gives a Dify agent, chatflow or workflow three tools that only read the OddsRelay odds API. It is made by the
+OddsRelay team, who run that API.
+
+Use it for a chat that answers with football, horse racing, tennis or NBA odds, an odds comparison, an arbitrage finder,
+or an oddsmatcher for matched betting.
 
 ## Setup
 
